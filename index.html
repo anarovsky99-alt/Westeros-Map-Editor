@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Westeros — редактор карты</title>
+<style>
+:root{--bg:#111820;--panel:#1b2731;--panel2:#243441;--line:#40515e;--text:#e9e3d5;--muted:#a9b5b9;--gold:#d4ad65;--sea:#152d3a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 18px;background:#0b1117;border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font:600 19px Georgia,serif;letter-spacing:.06em;margin:0;color:#ead6aa}header small{color:var(--muted)}
+main{display:grid;grid-template-columns:300px minmax(0,1fr);min-height:calc(100vh - 60px)}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:15px;overflow:auto;max-height:calc(100vh - 60px)}
+.workspace{min-width:0;display:flex;flex-direction:column}
+.toolbar{padding:10px 14px;display:flex;gap:7px;flex-wrap:wrap;background:var(--panel);border-bottom:1px solid var(--line);align-items:center}
+button,.filebtn,select,input{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:7px 9px}
+button,.filebtn{cursor:pointer}button:hover,.filebtn:hover{border-color:var(--gold)}button.active{background:#65502d;border-color:var(--gold)}
+button.primary{background:#765b31;border-color:#b99150}button.danger{color:#ffb1a6}
+input[type=text]{width:100%;min-width:0}input[type=color]{width:42px;height:34px;padding:2px;cursor:pointer}
+input[type=file]{display:none}label{display:block;color:var(--muted);font-size:12px;margin:10px 0 5px}
+h2{font:600 14px Georgia,serif;color:var(--gold);margin:18px 0 8px;text-transform:uppercase;letter-spacing:.08em}
+p.hint{color:var(--muted);font-size:12px;margin:6px 0}
+#mapWrap{position:relative;flex:1;min-height:520px;background:radial-gradient(ellipse at center,#1d3946 0,#10232e 75%);overflow:hidden}
+#mapSvg{width:100%;height:100%;min-height:520px;display:block;touch-action:manipulation}
+.land{stroke:#d6c6a0;stroke-width:2;stroke-linejoin:round;cursor:pointer;vector-effect:non-scaling-stroke}
+.land:hover{stroke:#fff2c9;stroke-width:3}.land.selected{stroke:#fff4bb;stroke-width:4}
+.region-label{fill:#f4e8ca;stroke:#17232a;stroke-width:3;paint-order:stroke;text-anchor:middle;font: bold 13px Georgia,serif;pointer-events:none}
+.marker{cursor:pointer}.marker text{fill:#fff0ce;stroke:#17232a;stroke-width:3;paint-order:stroke;text-anchor:middle;font:12px Georgia,serif;pointer-events:none}
+.marker .symbol{font-size:20px;stroke:none;paint-order:normal}
+#mapSvg.drawing{cursor:crosshair}
+.status{padding:7px 14px;background:#0b1117;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}
+.row{display:flex;gap:7px;align-items:center}.row>*{flex:1}.row button{flex:0 0 auto}
+#regionList{display:flex;flex-direction:column;gap:4px;max-height:240px;overflow:auto}
+.region-item{display:flex;align-items:center;gap:7px;padding:6px;border-radius:5px;background:#202e38;cursor:pointer}
+.region-item.active{outline:1px solid var(--gold)}.swatch{width:17px;height:17px;border:1px solid #d6c6a0;border-radius:3px;flex:none}
+.region-item span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+#selection{padding:10px;background:#202e38;border:1px solid var(--line);border-radius:7px}
+hr{border:0;border-top:1px solid var(--line);margin:14px 0}
+@media(max-width:800px){main{grid-template-columns:1fr}aside{max-height:none;order:2;border-right:0;border-top:1px solid var(--line)}#mapWrap,#mapSvg{min-height:65vh}}
+</style>
+</head>
+<body>
+<header><div><h1>WESTEROS · CARTOGRAPHER</h1><small>Редактор владений, поселений и границ</small></div><small id="saveState">Изменения сохраняются в браузере</small></header>
+<main>
+<aside>
+<h2>Выбранная территория</h2><div id="selection"><p class="hint">Нажми на владение на карте или выбери его в списке.</p></div>
+<h2>Все владения</h2><div id="regionList"></div>
+<h2>Добавить объект</h2><p class="hint">Выбери тип, затем нажми на карту, чтобы поставить значок.</p>
+<div class="row"><select id="markerType"><option value="castle">Замок ♜</option><option value="city">Город ●</option><option value="village">Деревня ▲</option></select><button id="placeMode">Разместить</button></div>
+<h2>Инструменты карты</h2>
+<div class="row"><button id="drawMode">＋ Нарисовать владение</button><button id="finishDraw" disabled>Готово</button></div>
+<p class="hint">Режим рисования: кликай по карте, чтобы поставить вершины нового полигона. Нажми «Готово» для завершения.</p>
+<label>Имя нового владения</label><input id="newRegionName" type="text" value="Новое владение">
+<hr>
+<h2>Данные и карта</h2>
+<div class="row"><button id="exportBtn" class="primary">Экспорт JSON</button><label class="filebtn" for="importFile">Импорт JSON</label><input id="importFile" type="file" accept=".json,application/json"></div>
+<label class="filebtn" for="svgFile">Загрузить SVG-карту (контуры)</label><input id="svgFile" type="file" accept=".svg,image/svg+xml">
+<p class="hint">SVG с отдельными элементами path/polygon можно использовать как основу: редактор добавит поверх неё раскрашиваемые области. Чтобы выделять территории кликом, импортируй их как отдельные элементы SVG.</p>
+<button id="resetBtn" class="danger">Сбросить карту</button>
+</aside>
+<section class="workspace">
+<div class="toolbar">
+<button id="selectTool" class="active">Выбор</button><button id="paintTool">Кисть</button><button id="renameTool">Переименовать</button>
+<button id="deleteMarker" class="danger">Удалить выбранный объект</button><span style="flex:1"></span><button id="zoomOut">−</button><button id="zoomIn">＋</button><button id="fitBtn">По размеру</button>
+</div>
+<div id="mapWrap"><svg id="mapSvg" viewBox="0 0 900 760" role="img" aria-label="Интерактивная карта Вестероса"><defs><pattern id="sea" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M0 16 Q8 11 16 16 T32 16" fill="none" stroke="#31505b" stroke-width=".7" opacity=".5"/></pattern></defs><rect width="900" height="760" fill="url(#sea)"/><g id="regions"></g><g id="markers"></g><g id="draft"></g></svg></div>
+<div class="status" id="status">Выбери территорию. Используй кисть для быстрой раскраски.</div>
+</section>
+</main>
+<script>
+(()=>{
+const $=id=>document.getElementById(id), svg=$('mapSvg'), NS='http://www.w3.org/2000/svg';
+const palette=['#a9b58b','#c4a477','#9eafbd','#b98d82','#c9bd91','#8fa99b','#b2a0bd','#d0a76e','#899bb2','#b6a18b','#8caaad','#c49b9b'];
+const starter=[
+['Север','M340 45 L455 70 495 145 460 205 410 230 350 195 300 130 Z'],
+['Караhold','M460 205 L520 190 550 245 520 300 460 290 430 245 Z'],
+['Перешеек','M350 195 L410 230 430 245 460 290 420 340 360 315 320 260 Z'],
+['Железные острова','M205 275 L250 260 265 285 235 310 200 300 Z'],
+['Западные земли','M260 320 L320 300 360 315 380 385 340 430 275 405 240 360 Z'],
+['Речные земли','M380 315 L460 290 510 330 495 390 430 420 380 385 Z'],
+['Долина Аррен','M510 235 L580 220 625 270 610 335 550 350 510 330 520 280 Z'],
+['Королевские земли','M495 390 L550 350 610 365 620 420 570 455 510 445 Z'],
+['Простор','M340 430 L430 420 495 445 510 500 465 555 390 550 330 500 300 460 Z'],
+['Штормовые земли','M510 445 L570 455 620 420 665 465 645 530 590 560 520 535 465 555 Z'],
+['Дорн','M390 550 L465 555 520 535 590 560 560 640 480 680 390 650 350 590 Z'],
+['Узкое море','M610 365 L680 340 710 385 690 430 665 465 620 420 Z']
+];
+let regions=starter.map((r,i)=>({id:'r'+i,name:r[0],d:r[1],color:palette[i%palette.length],label:true}));
+let markers=[],selected=null,selectedMarker=null,tool='select',placing=false,drawing=false,points=[],zoom=1,baseSvg='';
+const save=()=>{try{localStorage.setItem('westEditor',JSON.stringify({regions,markers,baseSvg}));$('saveState').textContent='Сохранено локально ✓'}catch(e){$('saveState').textContent='Не удалось сохранить локально'}};
+const el=(tag,attrs,parent)=>{const n=document.createElementNS(NS,tag);Object.entries(attrs||{}).forEach(([k,v])=>n.setAttribute(k,v));(parent||svg).appendChild(n);return n};
+function render(){
+const g=$('regions');g.innerHTML='';
+regions.forEach(r=>{let p=el('path',{d:r.d,fill:r.color,class:'land'+(r.id===selected?' selected':''),'data-id':r.id},g);p.addEventListener('click',e=>{e.stopPropagation();regionClick(r.id)});if(r.label){let b=p.getBBox?.();if(b)el('text',{x:b.x+b.width/2,y:b.y+b.height/2,class:'region-label'},g).textContent=r.name}});
+const mg=$('markers');mg.innerHTML='';
+markers.forEach(m=>{const gr=el('g',{class:'marker','data-id':m.id,transform:'translate('+m.x+' '+m.y+')'},mg);el('text',{x:0,y:0,class:'symbol'},gr).textContent=m.type==='castle'?'♜':m.type==='city'?'●':'▲';el('text',{x:0,y:17},gr).textContent=m.name;gr.addEventListener('click',e=>{e.stopPropagation();selectedMarker=m.id;selected=null;renderSelection();$('status').textContent='Выбран объект: '+m.name})});
+renderList();renderSelection();
+}
+function renderList(){const l=$('regionList');l.innerHTML='';regions.forEach(r=>{const d=document.createElement('div');d.className='region-item'+(selected===r.id?' active':'');d.innerHTML='<i class="swatch"></i><span></span>';d.querySelector('.swatch').style.background=r.color;d.querySelector('span').textContent=r.name;d.onclick=()=>regionClick(r.id);l.append(d)})}
+function renderSelection(){const s=$('selection');if(selectedMarker){const m=markers.find(x=>x.id===selectedMarker);if(!m){selectedMarker=null;return renderSelection()}s.innerHTML='<b>'+m.name+'</b><p class="hint">Объект: '+(m.type==='castle'?'Замок':m.type==='city'?'Город':'Деревня')+'</p><label>Название</label><input id="objName" type="text"><button id="objSave">Сохранить имя</button>';s.querySelector('#objName').value=m.name;s.querySelector('#objSave').onclick=()=>{m.name=s.querySelector('#objName').value||m.name;render();save()};return}
+const r=regions.find(x=>x.id===selected);if(!r){s.innerHTML='<p class="hint">Нажми на владение на карте или выбери его в списке.</p>';return}
+s.innerHTML='<b>'+r.name+'</b><label>Название владения</label><input id="regionName" type="text"><label>Цвет</label><div class="row"><input id="regionColor" type="color"><button id="regionSave">Применить</button></div><button id="regionDelete" class="danger">Удалить владение</button>';s.querySelector('#regionName').value=r.name;s.querySelector('#regionColor').value=r.color;s.querySelector('#regionSave').onclick=()=>{r.name=s.querySelector('#regionName').value||r.name;r.color=s.querySelector('#regionColor').value;render();save()};s.querySelector('#regionDelete').onclick=()=>{if(confirm('Удалить владение «'+r.name+'»?')){regions=regions.filter(x=>x.id!==r.id);selected=null;render();save()}}
+}
+function regionClick(id){if(placing){return}selected=id;selectedMarker=null;const r=regions.find(x=>x.id===id);if(tool==='paint'){r.color=$('paintColor')?.value||'#b7a16d'}render();save();$('status').textContent='Выбрано владение: '+r.name}
+function setTool(t){tool=t;placing=false;['selectTool','paintTool','renameTool'].forEach(id=>$(id).classList.toggle('active',id===({select:'selectTool',paint:'paintTool',rename:'renameTool'}[t])));$('status').textContent=t==='paint'?'Клик по владению меняет его цвет.':t==='rename'?'Выбери владение, чтобы изменить его название.':'Режим выбора.'}
+$('selectTool').onclick=()=>setTool('select');$('paintTool').onclick=()=>setTool('paint');$('renameTool').onclick=()=>setTool('rename');
+$('placeMode').onclick=()=>{placing=!placing;$('placeMode').classList.toggle('active',placing);$('status').textContent=placing?'Нажми на карту, чтобы поставить объект.':'Размещение отменено.'};
+svg.addEventListener('click',e=>{const pt=svg.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;const p=pt.matrixTransform(svg.getScreenCTM().inverse());if(drawing){points.push([p.x,p.y]);drawPreview();return}if(placing){const type=$('markerType').value,name=prompt('Название объекта:',type==='castle'?'Новый замок':type==='city'?'Новый город':'Новая деревня');if(name){markers.push({id:'m'+Date.now(),type,name,x:p.x,y:p.y});selectedMarker=markers[markers.length-1].id;render();save()}placing=false;$('placeMode').classList.remove('active');return}if(e.target===svg){selected=null;selectedMarker=null;render();}});
+function drawPreview(){const d=$('draft');d.innerHTML='';if(points.length){el('polyline',{points:points.map(p=>p.join(',')).join(' '),fill:'none',stroke:'#ffe29a','stroke-width':3},d);points.forEach(p=>el('circle',{cx:p[0],cy:p[1],r:4,fill:'#ffe29a'},d))}}
+$('drawMode').onclick=()=>{drawing=true;points=[];svg.classList.add('drawing');$('finishDraw').disabled=false;$('status').textContent='Добавляй вершины кликами по карте.';drawPreview()};
+$('finishDraw').onclick=()=>{if(points.length<3){alert('Нужно минимум 3 точки.');return}const name=$('newRegionName').value||'Новое владение';regions.push({id:'r'+Date.now(),name,d:'M'+points.map(p=>p.join(' ')).join(' L')+' Z',color:palette[regions.length%palette.length],label:true});drawing=false;points=[];$('draft').innerHTML='';svg.classList.remove('drawing');$('finishDraw').disabled=true;render();save();$('status').textContent='Владение добавлено.'};
+$('deleteMarker').onclick=()=>{if(selectedMarker){markers=markers.filter(m=>m.id!==selectedMarker);selectedMarker=null;render();save()}else $('status').textContent='Сначала выбери значок объекта на карте.'};
+$('zoomIn').onclick=()=>zoomMap(1.15);$('zoomOut').onclick=()=>zoomMap(.87);function zoomMap(k){zoom=Math.max(.6,Math.min(2.5,zoom*k));svg.style.transform='scale('+zoom+')';svg.style.transformOrigin='center center'}$('fitBtn').onclick=()=>{zoom=1;svg.style.transform='';};
+$('exportBtn').onclick=()=>{const blob=new Blob([JSON.stringify({version:1,regions,markers,baseSvg},null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='westeros-map.json';a.click();URL.revokeObjectURL(a.href)};
+$('importFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!Array.isArray(d.regions)||!Array.isArray(d.markers))throw Error('Неверный формат');regions=d.regions;markers=d.markers;baseSvg=d.baseSvg||'';selected=null;render();save()}catch(err){alert('Не удалось импортировать JSON: '+err.message)}e.target.value=''};
+$('svgFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();try{const doc=new DOMParser().parseFromString(txt,'image/svg+xml');if(doc.querySelector('parsererror'))throw Error('SVG повреждён');const view=doc.documentElement.getAttribute('viewBox');if(view)svg.setAttribute('viewBox',view);const imported=[...doc.querySelectorAll('path,polygon')];if(!imported.length)throw Error('В SVG нет path или polygon');regions=imported.map((node,i)=>({id:'svg'+i,name:node.getAttribute('id')||'Территория '+(i+1),d:node.tagName.toLowerCase()==='polygon'?'M'+node.getAttribute('points').trim().replace(/\s+/g,' ').replace(/,/g,' ')+' Z':node.getAttribute('d'),color:palette[i%palette.length],label:true}));baseSvg='';selected=null;render();save();$('status').textContent='Импортировано контуров: '+regions.length}catch(err){alert('Не удалось загрузить SVG: '+err.message)}e.target.value=''};
+$('resetBtn').onclick=()=>{if(confirm('Сбросить карту и все изменения?')){regions=starter.map((r,i)=>({id:'r'+i,name:r[0],d:r[1],color:palette[i%palette.length],label:true}));markers=[];selected=null;selectedMarker=null;render();save()}};
+try{const raw=localStorage.getItem('westEditor');if(raw){const d=JSON.parse(raw);if(d.regions?.length)regions=d.regions;if(Array.isArray(d.markers))markers=d.markers;baseSvg=d.baseSvg||''}}catch(e){}render();save();
+})();
+</script>
+</body></html>
